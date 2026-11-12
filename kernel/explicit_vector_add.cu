@@ -12,7 +12,7 @@ __global__ void vecAdd(float* A , float* B , float* C , int vectorLength)
     if(workIndex < vectorLength)
     { 
         C[workIndex] = A[workIndex] + B[workIndex];
-    }
+    } 
 }
 
 void initArray(float* A , int length)

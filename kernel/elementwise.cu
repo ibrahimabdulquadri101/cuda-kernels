@@ -75,7 +75,7 @@ struct CudaTimer {
 
 void reluCPU(const float* in , float* out ,int n)
 {
-    for(const i = 0; i < n; i++)
+    for(int i = 0; i < n; i++)
     {
         out[i] = in[i] > 0 ? in[1]:0;
     }

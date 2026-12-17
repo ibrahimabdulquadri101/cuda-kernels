@@ -104,6 +104,56 @@ Concepts demonstrated:
 - Bounds checking
 - Host/device memory management
 
+### 7. Basic 2D Convolution
+
+**File:** `kernel/Convolution_2D_Basic.cu`
+
+Applies a square filter to a 2D floating-point input with zero-padding behavior at the image edges. The standalone program compares the GPU output with a CPU reference.
+
+Concepts demonstrated:
+
+- 2D grid and block layouts
+- Filter-based neighborhood operations
+- Boundary handling
+- Host/device memory management and result verification
+
+### 8. 3D Seven-Point Stencil
+
+**File:** `kernel/stencil_kernel.cu`
+
+Applies a weighted seven-point stencil to the interior of a cubic floating-point volume. Boundary cells are preserved, and the standalone program checks the GPU result against a CPU reference.
+
+Concepts demonstrated:
+
+- 3D grid and block layouts
+- Neighborhood-based computation
+- Boundary handling
+- Host/device memory management and result verification
+
+### 9. Privatized Image Histogram
+
+**File:** `kernel/privatizatedHistogramKernel.cu`
+
+Builds a 256-bin histogram of an 8-bit image using per-block private histograms, then merges those counts into the output. The standalone program compares the GPU result with a CPU reference.
+
+Concepts demonstrated:
+
+- Per-block histogram privatization
+- Atomic updates and merging
+- Host/device memory management and result verification
+
+### 10. Simple Sum Reduction
+
+**File:** `kernel/SimpleReductionKernel.cu`
+
+Sums a floating-point array with a single CUDA block using shared-memory tree reduction. The standalone program verifies the GPU result against a CPU reference.
+
+Concepts demonstrated:
+
+- Per-thread partial sums
+- Shared-memory reduction and synchronization
+- Host/device memory management and result verification
+
 ## Requirements
 
 - An NVIDIA GPU
@@ -130,6 +180,22 @@ nvcc kernel/colorToGrayScaleConversion.cu -o grayscale
 
 nvcc kernel/MatriXMulKernel.cu -o matrix_multiply
 ./matrix_multiply 16
+
+nvcc kernel/Convolution_2D_Basic.cu -o convolution_2d
+./convolution_2d
+./convolution_2d 640 480 1
+
+nvcc kernel/stencil_kernel.cu -o stencil
+./stencil
+./stencil 64
+
+nvcc kernel/privatizatedHistogramKernel.cu -o privatized_histogram
+./privatized_histogram
+./privatized_histogram 1920 1080
+
+nvcc kernel/SimpleReductionKernel.cu -o simple_reduction
+./simple_reduction
+./simple_reduction 4096
 ```
 
 The distributed block histogram is a kernel implementation rather than a standalone executable and requires a compatible host launcher and a CUDA build that supports clusters.

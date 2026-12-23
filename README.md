@@ -154,6 +154,44 @@ Concepts demonstrated:
 - Shared-memory reduction and synchronization
 - Host/device memory management and result verification
 
+### 11. Stream Compaction Filter
+
+**File:** `kernel/filterKernel.cu`
+
+Filters an array of unsigned integers on the GPU. The standalone program fills the input with values from `0` to `length - 1` and keeps even values:
+
+```text
+output = { value | value is even }
+```
+
+One thread handles each input element. A matching element reserves an output slot with `fetch_add` on a device-scope atomic counter:
+
+```text
+i = blockIdx.x * blockDim.x + threadIdx.x
+j = atomic_output_size.fetch_add(1)
+output[j] = input[i]
+```
+
+The output counter is initialized to zero and the reserved slots are written directly. Because atomic fetch-and-add assigns slots in nondeterministic execution order, the standalone program sorts both the GPU output and the CPU reference before comparing them.
+
+This is the simple baseline: one thread per element, with coalesced input reads and a bounds check for the final partial block. Thread coarsening can be added later, but it does not reduce the number of atomic increments, which is the main cost of this kernel.
+
+The default input length is `1,048,576` elements. An optional positive element count can be supplied on the command line:
+
+```bash
+nvcc -std=c++17 kernel/filterKernel.cu -o filter_kernel
+./filter_kernel
+./filter_kernel 1000000
+```
+
+Concepts demonstrated:
+
+- Conditional stream compaction
+- One-thread-per-element mapping
+- `cuda::atomic_ref` with device scope
+- Nondeterministic output ordering and order-independent verification
+- Host/device memory management and result verification
+
 ## Requirements
 
 - An NVIDIA GPU
@@ -196,9 +234,30 @@ nvcc kernel/privatizatedHistogramKernel.cu -o privatized_histogram
 nvcc kernel/SimpleReductionKernel.cu -o simple_reduction
 ./simple_reduction
 ./simple_reduction 4096
+
+nvcc -std=c++17 kernel/filterKernel.cu -o filter_kernel
+./filter_kernel
+./filter_kernel 1000000
 ```
 
+The filter kernel requires C++17 because it uses `cuda::atomic_ref`.
+
 The distributed block histogram is a kernel implementation rather than a standalone executable and requires a compatible host launcher and a CUDA build that supports clusters.
+
+## Profiling
+
+Nsight Systems gives an application-level timeline; Nsight Compute gives per-kernel hardware metrics:
+
+```bash
+# Timeline of CPU/GPU activity
+nsys profile --stats=true -o filter_profile ./filter_kernel
+
+# Kernel-level metrics (source correlation with -lineinfo)
+nvcc -std=c++17 -O2 -lineinfo kernel/filterKernel.cu -o filter_kernel
+ncu --set full --kernel-name regex:filterKernel ./filter_kernel
+```
+
+Open the generated `.nsys-rep` / `.ncu-rep` files in the corresponding Nsight GUI. Profiling performance counters requires Linux or Windows with an NVIDIA GPU (and elevated permissions or `NVreg_RestrictProfilingToAdminUsers=0` on Linux); the tools are not available on macOS.
 
 ## Notes
 

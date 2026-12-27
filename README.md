@@ -192,6 +192,54 @@ Concepts demonstrated:
 - Nondeterministic output ordering and order-independent verification
 - Host/device memory management and result verification
 
+### 12. Odd-Even Transposition Sort
+
+**File:** `kernel/sortKernel.cu`
+
+Sorts an array of unsigned integers with odd-even transposition sort. Each phase compares and swaps disjoint adjacent pairs: even pairs `(0,1), (2,3), ...` on even phases and odd pairs `(1,2), (3,4), ...` on odd phases. The host alternates phases until a full even+odd cycle makes no swaps, and verifies the result against `std::sort`.
+
+Concepts demonstrated:
+
+- Odd-even transposition sort phases
+- Multi-kernel sorting with host-side coordination
+- Device-side change flag with atomics
+- Host/device memory management and result verification
+
+The default input length is `1,024` elements. An optional positive element count can be supplied on the command line:
+
+```bash
+nvcc kernel/sortKernel.cu -o sort_kernel
+./sort_kernel
+./sort_kernel 2048
+```
+
+### 13. Floyd-Warshall Bottom-Up
+
+**File:** `kernel/floydWarshallBottomUpl.cu`
+
+Computes all-pairs shortest paths on a directed weighted graph with a bottom-up Floyd-Warshall kernel:
+
+```text
+dist[i][j] = min(dist[i][j], dist[i][k] + dist[k][j])
+```
+
+For each intermediate vertex `k`, one kernel launch updates the whole distance matrix. `blockIdx.y` chooses the source row, threads along `x` cover destination columns, and each block caches `dist[row][k]` in shared memory so it is loaded once per row instead of once per thread. Unreachable edges use a large integer sentinel (`INF`), and row/column `k` are skipped because they do not change when the diagonal is zero and weights are nonnegative.
+
+The standalone program builds a deterministic graph with a guaranteed ring plus sparse extra edges, runs a CPU Floyd-Warshall reference, and compares every entry. Default size is `64` vertices; an optional positive vertex count can be supplied:
+
+```bash
+nvcc kernel/floydWarshallBottomUpl.cu -o floyd_warshall
+./floyd_warshall
+./floyd_warshall 128
+```
+
+Concepts demonstrated:
+
+- Bottom-up Floyd-Warshall over all intermediate vertices
+- One kernel launch per `k` iteration with host synchronization
+- Shared-memory caching of a row-dependent value
+- Host/device memory management and reference verification
+
 ## Requirements
 
 - An NVIDIA GPU
@@ -238,6 +286,14 @@ nvcc kernel/SimpleReductionKernel.cu -o simple_reduction
 nvcc -std=c++17 kernel/filterKernel.cu -o filter_kernel
 ./filter_kernel
 ./filter_kernel 1000000
+
+nvcc kernel/sortKernel.cu -o sort_kernel
+./sort_kernel
+./sort_kernel 2048
+
+nvcc kernel/floydWarshallBottomUpl.cu -o floyd_warshall
+./floyd_warshall
+./floyd_warshall 128
 ```
 
 The filter kernel requires C++17 because it uses `cuda::atomic_ref`.

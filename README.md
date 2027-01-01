@@ -1,6 +1,6 @@
 # CUDA Kernels
 
-A collection of **18 standalone CUDA C++ kernel examples** for learning GPU parallel programming, memory management, and kernel execution patterns.
+A collection of **19 standalone CUDA C++ kernel examples** for learning GPU parallel programming, memory management, and kernel execution patterns.
 
 ## Kernels
 
@@ -388,6 +388,36 @@ Concepts demonstrated:
 - Bounds checking for partial output tiles
 - Host/device memory management and reference verification
 
+### 19. Flash Attention Forward Pass
+
+**File:** `kernel/flashAttention.cu`
+
+Implements the fused, tiled causal flash-attention forward pass for one attention head from Chapter 20.5 of *Programming Massively Parallel Processors* (5th edition):
+
+```text
+S = (Q * K^T) / sqrt(d) + causal_mask
+P = softmax(S)
+O = P * V
+```
+
+The kernel follows the book's device functions: `load_Q`, `load_KT_and_V`, `compute_S_and_max`, `update_m_and_D`, `compute_P_and_update_D`, `compute_O`, and `store_O`. Each block owns a `32 x 128` panel of `Q`/`O`; each of its 16 warps owns two rows. `K^T` and `V` are streamed in `32`-token tiles through shared memory, while the online-softmax maximum and denominator rescale partial output tiles so `S` and `P` are never materialized in global memory. The standalone program compares both `O` and the denominator vector `D` with a CPU reference.
+
+The default sequence length is `N = 256`; an optional positive `N` multiple of `B_r`/`B_c` (`32`) can be supplied. The head dimension is fixed to `d = 128` by the compile-time tiles.
+
+```bash
+nvcc -std=c++17 kernel/flashAttention.cu -o flash_attention
+./flash_attention
+./flash_attention 512
+```
+
+Concepts demonstrated:
+
+- Fused tiled flash attention with online softmax rescaling
+- Warp-shuffle broadcasts of register-tiled `Q`
+- CUB `WarpReduce` for per-row max and sum
+- Shared-memory bank-conflict padding for `K^T`
+- Causal masking and host/device reference verification
+
 ## Requirements
 
 - An NVIDIA GPU
@@ -466,6 +496,10 @@ nvcc kernel/tiledMatrixMultiplication.cu -o tiled_matrix_multiply
 nvcc kernel/convLayerForward_Kernel.cu -o conv_layer_forward
 ./conv_layer_forward
 ./conv_layer_forward 2 3 32 32 4 3
+
+nvcc -std=c++17 kernel/flashAttention.cu -o flash_attention
+./flash_attention
+./flash_attention 512
 ```
 
 The filter and basic histogram kernels require C++17 because they use `cuda::atomic_ref`.

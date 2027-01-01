@@ -1,6 +1,6 @@
 # CUDA Kernels
 
-A collection of CUDA C++ examples for learning GPU parallel programming, memory management, and kernel execution patterns.
+A collection of **18 standalone CUDA C++ kernel examples** for learning GPU parallel programming, memory management, and kernel execution patterns.
 
 ## Kernels
 
@@ -76,15 +76,24 @@ Concepts demonstrated:
 
 **File:** `kernel/dbs_histogram_kernel.cu`
 
-Uses CUDA Cooperative Groups and clusters to construct a distributed block histogram. Threads process input elements, aggregate values into shared-memory bins, and update global histogram storage.
+Uses CUDA Cooperative Groups and thread block clusters to construct a distributed block histogram. Each block owns a 64-bin slice of dynamic shared memory; threads map input values to the owning block in their cluster with `map_shared_rank`, increment the remote shared bin with an atomic, and each block flushes its slice to the global histogram after `cluster.sync()`. The standalone program verifies the result against a CPU reference.
+
+Requires CUDA 12.0 or newer and a Hopper-class GPU (compute capability 9.0+) because it uses thread block clusters and distributed shared memory. Default input length is `1,048,576` elements; an optional positive element count can be supplied:
+
+```bash
+nvcc -std=c++17 -arch=sm_90 kernel/dbs_histogram_kernel.cu -o dbs_histogram
+./dbs_histogram
+./dbs_histogram 1000000
+```
 
 Concepts demonstrated:
 
 - Cooperative Groups
-- Cluster-level synchronization
+- Cluster-level synchronization and distributed shared memory
 - Dynamic shared memory
 - Atomic operations
 - Distributed histogram aggregation
+- Host/device memory management and reference verification
 
 ### 6. Matrix Multiplication
 
@@ -240,6 +249,145 @@ Concepts demonstrated:
 - Shared-memory caching of a row-dependent value
 - Host/device memory management and reference verification
 
+### 14. Lower-Triangular (Causal) Softmax
+
+**File:** `kernel/softmaxKernel.cu`
+
+Computes a row-wise masked softmax over an `N x N` score matrix using one thread block per row. Row `r` (`blockIdx.x == r`) normalizes only columns `0..r`:
+
+```text
+max_row = max(S[r][0..r])
+sum_row = sum(exp(S[r][j] - max_row)) for j = 0..r
+P[r][j] = exp(S[r][j] - max_row) / sum_row   for j <= r
+P[r][j] = 0                                   for j > r
+D[r] = sum_row
+```
+
+Each row performs two block-wide CUB `BlockReduce` operations (maximum, then sum), broadcasts the scalar result through shared memory, and writes `P` and the denominator `D`. Subtracting the row maximum before calling `expf` keeps the exponentials numerically stable.
+
+The standalone program fills a deterministic `N x N` input, computes a CPU reference, and verifies both `P` and `D` (including exact zeroing of masked entries). Default size is `N = 512`; an optional positive size can be supplied:
+
+```bash
+nvcc kernel/softmaxKernel.cu -o softmax_kernel
+./softmax_kernel
+./softmax_kernel 256
+```
+
+Concepts demonstrated:
+
+- One CUDA block per softmax row
+- CUB `BlockReduce` for block-wide max and sum reductions
+- Shared-memory broadcast of reduction results
+- Numerically stable softmax via max subtraction
+- Causal/lower-triangular masking in the output
+- Host/device memory management and reference verification
+
+### 15. Basic Image Histogram
+
+**File:** `kernel/basicHistogramKernel.cu`
+
+Builds a 256-bin histogram of an 8-bit image with one thread per pixel. Every pixel performs one global device-scope atomic increment on its bin:
+
+```text
+i = blockIdx.x * blockDim.x + threadIdx.x
+bin = image[i]
+atomic_fetch_add(bins[bin], 1)
+```
+
+This is the simple baseline histogram implementation; the privatized and distributed block histograms in this repository reduce global atomic contention for larger images. The standalone program fills a deterministic image and compares every bin against a CPU reference. Default size is `640x480`; optional positive `width height` arguments can be supplied:
+
+```bash
+nvcc -std=c++17 kernel/basicHistogramKernel.cu -o basic_histogram
+./basic_histogram
+./basic_histogram 800 600
+```
+
+Concepts demonstrated:
+
+- One-thread-per-pixel mapping with a bounds check
+- `cuda::atomic_ref` with device scope and relaxed memory ordering
+- Global histogram atomics as a baseline
+- Host/device memory management and reference verification
+
+### 16. Stable Stream Compaction Filter
+
+**File:** `kernel/stableFilterKernel.cu`
+
+Filters an array of unsigned integers while preserving the original relative order of kept elements. For the standalone test, the input is `0, 1, 2, ..., length - 1` and the filter keeps even values:
+
+```text
+keep[i] = (input[i] is even)
+offsets = exclusive_scan(keep)
+output[offsets[i]] = input[i] when keep[i] == 1
+outputSize = offsets[N - 1] + keep[N - 1]
+```
+
+A mark kernel writes 0/1 flags, CUB `DeviceScan::ExclusiveSum` computes each element's output position, and a scatter kernel writes the kept values. The output buffer is prefilled with a sentinel to verify that only compacted slots are written. Default input length is `1,048,576` elements; an optional positive element count can be supplied:
+
+```bash
+nvcc -std=c++17 kernel/stableFilterKernel.cu -o stable_filter
+./stable_filter
+./stable_filter 1000000
+```
+
+Concepts demonstrated:
+
+- Stable stream compaction
+- Decoupled mark/scan/scatter passes
+- CUB device-wide exclusive prefix sum
+- Output size computation on the device
+- Host/device memory management and reference verification
+
+### 17. Tiled Matrix Multiplication
+
+**File:** `kernel/tiledMatrixMultiplication.cu`
+
+Multiplies an `M x K` matrix by a `K x N` matrix using shared-memory tiling. Each block computes a `128 x 128` patch of `C` with 256 threads; each thread owns an `8 x 8` register tile. The `K` dimension is walked in `16`-wide chunks, with `A` and `B` tiles loaded cooperatively into shared memory and out-of-range elements zero-padded so partial tiles and edge blocks are handled correctly.
+
+The standalone program computes a deterministic CPU reference and compares every output element. Default dimensions are `M=200, N=180, K=100`; optional positive `M N K` arguments can be supplied:
+
+```bash
+nvcc kernel/tiledMatrixMultiplication.cu -o tiled_matrix_multiply
+./tiled_matrix_multiply
+./tiled_matrix_multiply 256 256 256
+```
+
+Concepts demonstrated:
+
+- Shared-memory tiling and cooperative tile loads
+- Thread-level register blocking
+- Tiled loops along the shared `K` dimension
+- Boundary handling for non-multiple matrix sizes
+- Host/device memory management and reference verification
+
+### 18. Convolutional Layer Forward Pass
+
+**File:** `kernel/convLayerForward_Kernel.cu`
+
+Computes a direct stride-1, no-padding forward convolution for a batch of multi-channel 2D inputs:
+
+```text
+X: [N][C][H][W]
+F: [M][C][K][K]
+Y: [N][M][H_out][W_out], H_out = H - K + 1, W_out = W - K + 1
+```
+
+Each block covers a `16 x 16` output tile with 256 threads; `blockIdx.x` selects the output channel `m`, the flattened `blockIdx.y` selects the spatial tile, and `blockIdx.z` selects the batch item `n`. Bounds checks handle non-tile-aligned output sizes, and each thread accumulates over all input channels, filter rows, and filter columns. The standalone program verifies the result against a CPU reference. Default dimensions are `N=2, C=3, H=32, W=32, M=4, K=3`; optional positive `N C H W M K` arguments can be supplied:
+
+```bash
+nvcc kernel/convLayerForward_Kernel.cu -o conv_layer_forward
+./conv_layer_forward
+./conv_layer_forward 2 3 32 32 4 3
+```
+
+Concepts demonstrated:
+
+- Multi-channel 2D convolution
+- 3D grid mapping for batch, output channel, and spatial tiles
+- Flattened NCHW tensor indexing
+- Bounds checking for partial output tiles
+- Host/device memory management and reference verification
+
 ## Requirements
 
 - An NVIDIA GPU
@@ -294,11 +442,35 @@ nvcc kernel/sortKernel.cu -o sort_kernel
 nvcc kernel/floydWarshallBottomUpl.cu -o floyd_warshall
 ./floyd_warshall
 ./floyd_warshall 128
+
+nvcc kernel/softmaxKernel.cu -o softmax_kernel
+./softmax_kernel
+./softmax_kernel 256
+
+nvcc -std=c++17 kernel/basicHistogramKernel.cu -o basic_histogram
+./basic_histogram
+./basic_histogram 800 600
+
+nvcc -std=c++17 -arch=sm_90 kernel/dbs_histogram_kernel.cu -o dbs_histogram
+./dbs_histogram
+./dbs_histogram 1000000
+
+nvcc -std=c++17 kernel/stableFilterKernel.cu -o stable_filter
+./stable_filter
+./stable_filter 1000000
+
+nvcc kernel/tiledMatrixMultiplication.cu -o tiled_matrix_multiply
+./tiled_matrix_multiply
+./tiled_matrix_multiply 256 256 256
+
+nvcc kernel/convLayerForward_Kernel.cu -o conv_layer_forward
+./conv_layer_forward
+./conv_layer_forward 2 3 32 32 4 3
 ```
 
-The filter kernel requires C++17 because it uses `cuda::atomic_ref`.
+The filter and basic histogram kernels require C++17 because they use `cuda::atomic_ref`.
 
-The distributed block histogram is a kernel implementation rather than a standalone executable and requires a compatible host launcher and a CUDA build that supports clusters.
+The distributed block histogram requires CUDA 12.0 or newer and a Hopper-class GPU (compute capability 9.0+) because it uses thread block clusters and distributed shared memory; compile it with `-arch=sm_90`.
 
 ## Profiling
 
